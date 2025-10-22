@@ -1,118 +1,124 @@
-const chatContainer = document.getElementById('chatContainer');
-const userInput = document.getElementById('userInput');
-const sendButton = document.getElementById('sendButton');
-
-// Escape HTML to prevent XSS
-function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
-}
-
-// Add message to chat
-function addMessage(content, isUser = false) {
-    const messageDiv = document.createElement('div');
-    messageDiv.className = `message ${isUser ? 'user-message' : 'bot-message'}`;
-    
-    const messageContent = document.createElement('div');
-    messageContent.className = 'message-content';
-    
-    // Parse content for better formatting
-    if (typeof content === 'string') {
-        messageContent.innerHTML = formatMessage(content);
-    } else {
-        messageContent.appendChild(content);
+class FirstAidChatbot {
+    constructor() {
+        this.initializeEventListeners();
     }
-    
-    messageDiv.appendChild(messageContent);
-    chatContainer.appendChild(messageDiv);
-    
-    // Scroll to bottom
-    chatContainer.scrollTop = chatContainer.scrollHeight;
-}
 
-// Format message text
-function formatMessage(text) {
-    // Escape HTML first to prevent XSS
-    const escaped = escapeHtml(text);
-    
-    // Split by numbers followed by closing parenthesis (e.g., "1)", "2)")
-    const parts = escaped.split(/(\d+\))/);
-    let formatted = '';
-    
-    for (let i = 0; i < parts.length; i++) {
-        if (parts[i].match(/\d+\)/)) {
-            formatted += '<br><strong>' + parts[i] + '</strong> ';
-        } else if (parts[i].trim()) {
-            formatted += parts[i];
+    initializeEventListeners() {
+        const userInput = document.getElementById('userInput');
+        const sendButton = document.getElementById('sendButton');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+
+        // Send message on button click
+        sendButton.addEventListener('click', () => this.handleSendMessage());
+
+        // Send message on Enter key
+        userInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                this.handleSendMessage();
+            }
+        });
+
+        // Enable/disable send button based on input
+        userInput.addEventListener('input', () => {
+            sendButton.disabled = userInput.value.trim() === '';
+        });
+    }
+
+    async handleSendMessage() {
+        const userInput = document.getElementById('userInput');
+        const message = userInput.value.trim();
+        
+        if (!message) return;
+
+        // Add user message to chat
+        this.addMessage(message, 'user');
+        userInput.value = '';
+        this.setLoadingState(true);
+
+        try {
+            // First, classify the query
+            const classifyResponse = await fetch('/api/classify', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ query: message }),
+            });
+
+            if (!classifyResponse.ok) {
+                throw new Error('Classification failed');
+            }
+
+            const classification = await classifyResponse.json();
+            
+            let botResponse;
+            
+            // Use the isFirstAid boolean from the classifier
+            if (classification.isFirstAid) {
+                // It's a first aid question - get LLM response
+                const chatResponse = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ query: message }),
+                });
+
+                if (!chatResponse.ok) {
+                    throw new Error('LLM request failed');
+                }
+
+                const chatData = await chatResponse.json();
+                botResponse = chatData.response || "عذراً، لم أتمكن من توليد رد.";
+            } else {
+                // Not a first aid question
+                botResponse = "عذراً، أنا مساعد مخصص للإسعافات الأولية والاستفسارات الطبية الطارئة فقط. يرجى تقديم استفسار طبي طارئ أو استشارة طبيب مختص للحالات الأخرى.";
+            }
+
+            this.addMessage(botResponse, 'bot');
+        } catch (error) {
+            console.error('Error:', error);
+            this.addMessage("عذراً، حدث خطأ في المعالجة. يرجى المحاولة مرة أخرى.", 'bot');
+        } finally {
+            this.setLoadingState(false);
         }
     }
-    
-    // Wrap in paragraph
-    return '<p>' + formatted + '</p>';
-}
 
-// Send message to server
-async function sendMessage() {
-    const message = userInput.value.trim();
-    
-    if (!message) return;
-    
-    // Add user message to chat
-    addMessage(message, true);
-    
-    // Clear input
-    userInput.value = '';
-    
-    // Show loading indicator
-    const loadingDiv = document.createElement('div');
-    loadingDiv.className = 'message bot-message';
-    loadingDiv.id = 'loading';
-    const loadingContent = document.createElement('div');
-    loadingContent.className = 'message-content';
-    loadingContent.innerHTML = '<p>Thinking...</p>';
-    loadingDiv.appendChild(loadingContent);
-    chatContainer.appendChild(loadingDiv);
-    chatContainer.scrollTop = chatContainer.scrollHeight;
-    
-    try {
-        const response = await fetch('/chat', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ message: message })
-        });
+    addMessage(content, sender) {
+        const chatMessages = document.getElementById('chatMessages');
+        const messageDiv = document.createElement('div');
+        messageDiv.className = `message ${sender}-message`;
         
-        const data = await response.json();
+        const messageContent = document.createElement('div');
+        messageContent.className = 'message-content';
+        messageContent.textContent = content;
         
-        // Remove loading indicator
-        const loading = document.getElementById('loading');
-        if (loading) loading.remove();
+        messageDiv.appendChild(messageContent);
+        chatMessages.appendChild(messageDiv);
         
-        // Add bot response
-        addMessage(data.response, false);
+        // Scroll to bottom
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    setLoadingState(isLoading) {
+        const sendButton = document.getElementById('sendButton');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+        const buttonText = sendButton.querySelector('span');
         
-    } catch (error) {
-        console.error('Error:', error);
-        
-        // Remove loading indicator
-        const loading = document.getElementById('loading');
-        if (loading) loading.remove();
-        
-        // Show error message
-        addMessage('Sorry, there was an error processing your request. Please try again.', false);
+        if (isLoading) {
+            sendButton.disabled = true;
+            buttonText.style.display = 'none';
+            loadingSpinner.style.display = 'block';
+        } else {
+            sendButton.disabled = false;
+            buttonText.style.display = 'block';
+            loadingSpinner.style.display = 'none';
+        }
     }
 }
 
-// Event listeners
-sendButton.addEventListener('click', sendMessage);
-
-userInput.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') {
-        sendMessage();
-    }
+// Initialize the chatbot when the page loads
+document.addEventListener('DOMContentLoaded', () => {
+    new FirstAidChatbot();
 });
-
-// Focus input on load
-userInput.focus();
